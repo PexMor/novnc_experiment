@@ -5,7 +5,9 @@
 - Stopped baking the remote mouse cursor into the Firefox VNC framebuffer so
   browser-based sessions show only the local pointer.
 - Wait for a Wayland clipboard MIME type to become available before triggering
-  Ctrl+V, preventing large image paste from racing the `wl-copy` holder.
+  Ctrl+V, preventing large image paste from racing the `wl-copy` holder. Image
+  payloads are offered to Firefox as HTML with an embedded data URI, because
+  Firefox does not consume the image-only Wayland selection in this setup.
 - Persist and restore Firefox tabs across Portainer image redeployments by using
   an explicit profile with session-restore preferences and a graceful stop period.
 - Added mouse wheel and trackpad scrolling to the workbench, sent as standard RFB scroll buttons 4-7 (discrete steps, no smooth scrolling). Browser swipe-back and zoom are suppressed over the remote display, and the built-in test backend shows received scroll counts.

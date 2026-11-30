@@ -18,6 +18,16 @@ TMPFILE="/config/.XDG/vncpxy-clip.bin"
 rm -f "$TMPFILE"
 cat > "$TMPFILE"
 chown abc:abc "$TMPFILE" 2>/dev/null || true
+
+CLIPBOARD_MIME="$MIME"
+if [[ "$MIME" == image/* ]]; then
+  B64_FILE="$TMPFILE.base64"
+  base64 -w0 "$TMPFILE" > "$B64_FILE"
+  printf '<img src="data:%s;base64,%s">' "$MIME" "$(cat "$B64_FILE")" > "$TMPFILE"
+  rm -f "$B64_FILE"
+  CLIPBOARD_MIME="text/html"
+fi
+
 # Record hash and timestamp so container-wl-watch does not echo client injections back
 python3 - "$TMPFILE" <<'PY'
 import hashlib, pathlib, time, sys
@@ -35,13 +45,13 @@ chown abc:abc /config/.XDG/last-injected.sha256 /config/.XDG/last-injected.ts 2>
 pkill -u abc -x wl-copy 2>/dev/null || true
 
 # Detach wl-copy with setsid so docker exec exits immediately once selection is offered
-run_as_abc setsid -f wl-copy --type "$MIME" < "$TMPFILE" >/dev/null 2>&1
+run_as_abc setsid -f wl-copy --type "$CLIPBOARD_MIME" < "$TMPFILE" >/dev/null 2>&1
 
 if [[ "$PASTE_FLAG" == "--paste" ]]; then
   # Large binary selections can take longer to become available than text.
   # Wait for this MIME type to be advertised before sending Ctrl+V.
   for _ in $(seq 1 20); do
-    if run_as_abc wl-paste --list-types 2>/dev/null | grep -Fxq "$MIME"; then
+    if run_as_abc wl-paste --list-types 2>/dev/null | grep -Fxq "$CLIPBOARD_MIME"; then
       break
     fi
     sleep 0.05
