@@ -62,7 +62,7 @@ dunst >/tmp/dunst.log 2>&1 &
 (
   while true; do
     rm -f "$XDG_RUNTIME_DIR/wayvncctl"
-    wayvnc --render-cursor --max-fps=30 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1 || true
+    wayvnc --max-fps=30 0.0.0.0 5900 >/tmp/wayvnc.log 2>&1 || true
     sleep 0.5
   done
 ) &

@@ -36,9 +36,16 @@ pkill -u abc -x wl-copy 2>/dev/null || true
 
 # Detach wl-copy with setsid so docker exec exits immediately once selection is offered
 run_as_abc setsid -f wl-copy --type "$MIME" < "$TMPFILE" >/dev/null 2>&1
-sleep 0.06
 
 if [[ "$PASTE_FLAG" == "--paste" ]]; then
+  # Large binary selections can take longer to become available than text.
+  # Wait for this MIME type to be advertised before sending Ctrl+V.
+  for _ in $(seq 1 20); do
+    if run_as_abc wl-paste --list-types 2>/dev/null | grep -Fxq "$MIME"; then
+      break
+    fi
+    sleep 0.05
+  done
   # Trigger pass-through Ctrl+V directly inside the Wayland compositor
   run_as_abc wtype -M ctrl v -m ctrl >/dev/null 2>&1 || true
   if [[ "$MIME" == "text/uri-list" ]]; then

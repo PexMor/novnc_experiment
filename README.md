@@ -61,25 +61,25 @@ baked into the image; Portainer only pulls and runs it.
 
 1. Ensure the package is public, or configure Portainer with registry
    credentials that can read GHCR.
-2. Create `/volume1/docker/vncpxy/{config,staging,downloads}` on the NAS and
+2. Create `/volume1/docker/vnc-proxy/{config,staging,downloads}` on the NAS and
    give the configured `PUID` / `PGID` ownership.
-3. Deploy `docker-compose.portainer.yml` as a Portainer stack.
+3. Deploy the `vnc-proxy.compose.yaml` stack from the `home-setup` repository.
 4. In the Cloudflare Tunnel, add a public hostname whose origin URL is
-   `http://127.0.0.1:3000`.
+   `http://127.0.0.1:3001`.
 5. Protect that hostname with a Cloudflare Access application. The workbench
    intentionally has no authentication and gives a viewer control of Firefox
    and the mounted Downloads directory.
 
 Both published ports bind to the NAS loopback interface. Host-networked
-`cloudflared` can reach port 3000, while clients on the LAN cannot reach it
+`cloudflared` can reach port 3001, while clients on the LAN cannot reach it
 directly. Port 5900 remains available to host-network tooling only.
 
 Useful checks on the NAS:
 
 ```bash
-docker ps --filter name=vncpxy-firefox
-docker logs --tail=100 vncpxy-firefox
-curl --fail http://127.0.0.1:3000/
+docker ps --filter name=vnc-proxy-firefox
+docker logs --tail=100 vnc-proxy-firefox
+curl --fail http://127.0.0.1:3001/
 ```
 
 If GHCR reports `denied` or `manifest unknown`, verify the package visibility
