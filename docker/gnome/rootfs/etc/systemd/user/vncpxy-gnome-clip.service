@@ -1,0 +1,14 @@
+[Unit]
+Description=vncpxy clipboard and paste bridge for GNOME
+After=org.gnome.Shell@wayland.service
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/etc/vncpxy-gnome.env
+ExecStart=/usr/local/bin/vncpxy-clip-agent
+# Also covers Mutter not being ready yet
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=gnome-session.target

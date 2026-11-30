@@ -1,0 +1,314 @@
+#!/usr/bin/env python3
+"""Clipboard and Ctrl+V bridge for GNOME, built on Mutter's RemoteDesktop D-Bus API.
+
+Mutter has neither the data-control nor the virtual-keyboard Wayland protocol,
+so wl-copy, wl-paste --watch and wtype cannot be used. This long-running agent
+holds one RemoteDesktop session, which lets a process without any window:
+
+* own the clipboard and serve it on request (set by container-gnome-clip),
+* see and read selections made by guest applications and forward them to
+  vncpxy over its broker socket, and
+* send Ctrl+V to the focused window.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import select
+import socket
+import struct
+import sys
+import threading
+import time
+from pathlib import Path
+from urllib.parse import unquote
+
+log = logging.getLogger("vncpxy-clip-agent")
+
+BUS_NAME = "org.gnome.Mutter.RemoteDesktop"
+SESSION_IFACE = BUS_NAME + ".Session"
+
+# Same frame as container-wl-watch: 0xFE, clipboard channel, OP_INIT
+HEADER = struct.Struct("!BHBII")
+MSG_TYPE_EXT, CHANNEL_CLIPBOARD, OP_INIT = 0xFE, 0x0001, 0x01
+
+MAX_BYTES = 16 * 1024 * 1024
+TRANSFER_TIMEOUT = 5.0
+KEY_SHIFT, KEY_CTRL, KEY_V = 0xFFE1, 0xFFE3, 0x76
+TEXT_TYPES = ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT"]
+# Guest selections are forwarded in the first of these formats they offer
+FORWARD_ORDER = [("image/png", ["image/png"]), ("text/html", ["text/html"]),
+                 ("text/plain", TEXT_TYPES), ("text/uri-list", ["text/uri-list"])]
+
+
+def offered_types(mime: str) -> list[str]:
+    """Clipboard types to advertise for content received as `mime`."""
+    return list(TEXT_TYPES) if mime.split(";")[0] == "text/plain" else [mime]
+
+
+def choose_type(available: list[str]) -> tuple[str, str] | None:
+    """Pick (type reported to vncpxy, type to read) from a guest selection."""
+    for reported, candidates in FORWARD_ORDER:
+        for candidate in candidates:
+            if candidate in available:
+                return reported, candidate
+    return None
+
+
+def _free_name(directory: Path, name: str, target: str) -> Path:
+    """A path for a link to `target` that never replaces anything else."""
+    stem, suffix = Path(name).stem, Path(name).suffix
+    candidate, number = directory / name, 1
+    while candidate.is_symlink() or candidate.exists():
+        if candidate.is_symlink() and os.readlink(candidate) == target:
+            break
+        candidate = directory / f"{stem} ({number}){suffix}"
+        number += 1
+    return candidate
+
+
+def prepare_dropped_files(
+    data: bytes, staging: Path, downloads: Path, host_staging: Path | None
+) -> bytes:
+    """Link staged files into Downloads and return a properly encoded URI list.
+
+    vncpxy sends raw paths, so names with spaces or '#' must be percent-encoded
+    before applications can open them. URIs outside staging pass unchanged.
+    """
+    lines = []
+    for line in data.decode("utf-8", errors="replace").splitlines():
+        if not line:
+            continue
+        raw = line.removeprefix("file://")
+        path = Path(raw)
+        if not path.is_file():
+            path = Path(unquote(raw))
+        if not (line.startswith("file://") and path.parent == staging and path.is_file()):
+            lines.append(line)
+            continue
+        lines.append(path.as_uri())
+        # Prefer the host's spelling of the staging path, so the link in the
+        # shared Downloads folder also resolves on the host
+        target = path
+        if host_staging and (host_staging / path.name).is_file():
+            target = host_staging / path.name
+        try:
+            downloads.mkdir(parents=True, exist_ok=True)
+            link = _free_name(downloads, path.name, str(target))
+            if not link.is_symlink():
+                link.symlink_to(target)
+        except OSError as exc:
+            log.warning("could not link %s into %s: %s", path.name, downloads, exc)
+    return "".join(f"{line}\r\n" for line in lines).encode("utf-8")
+
+
+def alias_host_staging(staging: Path, host_staging: Path | None) -> None:
+    """Make the host's staging path resolve in the guest too, when permitted."""
+    if not host_staging or host_staging == staging or host_staging.exists():
+        return
+    try:
+        host_staging.parent.mkdir(parents=True, exist_ok=True)
+        host_staging.symlink_to(staging)
+    except OSError as exc:
+        log.info("host staging path %s is not available in the guest: %s", host_staging, exc)
+
+
+class Agent:
+    def __init__(self) -> None:
+        from gi.repository import Gio, GLib
+
+        self.Gio, self.GLib = Gio, GLib
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        self.control_path = runtime / "vncpxy-clip.sock"
+        self.staging = Path(os.environ.get("STAGING_DIR", "/srv/vnc-drop"))
+        host = os.environ.get("HOST_STAGING_DIR", "")
+        self.host_staging = Path(host) if host else None
+        self.broker_path = self.staging / "broker.sock"
+        self.offer: dict[str, bytes] = {}
+        self.last_synced: tuple[str, bytes] | None = None
+        self.ready = False
+        self.lock = threading.Lock()
+        self.loop = GLib.MainLoop()
+
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.session = self.bus.call_sync(
+            BUS_NAME, "/org/gnome/Mutter/RemoteDesktop", BUS_NAME, "CreateSession",
+            None, None, 0, 5000, None,
+        ).unpack()[0]
+        self.bus.signal_subscribe(
+            BUS_NAME, SESSION_IFACE, None, self.session, None, 0, self._on_signal
+        )
+        self._call("Start")
+        self._call("EnableClipboard", GLib.Variant("(a{sv})", ({},)))
+
+    # --- D-Bus helpers -----------------------------------------------------
+    def _call(self, method: str, args=None):
+        return self.bus.call_sync(
+            BUS_NAME, self.session, SESSION_IFACE, method, args, None, 0, 5000, None
+        )
+
+    def _call_for_fd(self, method: str, args) -> int:
+        result, fds = self.bus.call_with_unix_fd_list_sync(
+            BUS_NAME, self.session, SESSION_IFACE, method, args, None, 0, 5000, None, None
+        )
+        return fds.get(result.unpack()[0])
+
+    def _on_signal(self, _bus, _sender, _path, _iface, signal, params) -> None:
+        if signal == "SelectionOwnerChanged":
+            options = params.unpack()[0]
+            mimes = options.get("mime-types", [])
+            if isinstance(mimes, tuple):
+                mimes = mimes[0]
+            # Our own selection is what vncpxy just sent: never echo it back.
+            # Before `ready`, Mutter replays a selection that is not news.
+            if options.get("session-is-owner") or not self.ready:
+                return
+            choice = choose_type(list(mimes))
+            if choice:
+                self._read_selection(*choice)
+        elif signal == "SelectionTransfer":
+            mime, serial = params.unpack()
+            threading.Thread(target=self._serve, args=(mime, serial), daemon=True).start()
+        elif signal == "Closed":
+            log.error("Mutter closed the session; exiting so systemd restarts the agent")
+            self.loop.quit()
+
+    # --- guest -> vncpxy ---------------------------------------------------
+    def _read_selection(self, reported: str, mime: str) -> None:
+        try:
+            fd = self._call_for_fd("SelectionRead", self.GLib.Variant("(s)", (mime,)))
+        except self.GLib.Error as exc:
+            log.warning("could not read guest selection %s: %s", mime, exc.message)
+            return
+        threading.Thread(target=self._forward, args=(fd, reported), daemon=True).start()
+
+    def _forward(self, fd: int, mime: str) -> None:
+        data = bytearray()
+        deadline = time.monotonic() + TRANSFER_TIMEOUT
+        try:
+            os.set_blocking(fd, False)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+                    log.warning("timed out reading guest selection %s", mime)
+                    return
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                data += chunk
+                if len(data) > MAX_BYTES:
+                    log.warning("guest selection %s is too large; not forwarded", mime)
+                    return
+        finally:
+            os.close(fd)
+        content = (mime, bytes(data))
+        with self.lock:
+            # Mutter re-announces a selection when the app that owned it exits
+            if not data or content == self.last_synced:
+                return
+            self.last_synced = content
+        payload = mime.encode() + b"\x00" + content[1]
+        frame = HEADER.pack(MSG_TYPE_EXT, CHANNEL_CLIPBOARD, OP_INIT,
+                            int(time.time() * 1000) & 0xFFFFFFFF, len(payload))
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(TRANSFER_TIMEOUT)
+                sock.connect(str(self.broker_path))
+                sock.sendall(frame + payload)
+            log.info("forwarded guest %s (%d bytes)", mime, len(data))
+        except OSError as exc:
+            log.warning("could not reach vncpxy at %s: %s", self.broker_path, exc)
+
+    # --- vncpxy -> guest ---------------------------------------------------
+    def _serve(self, mime: str, serial: int) -> None:
+        data, done = self.offer.get(mime), False
+        try:
+            if data is not None:
+                fd = self._call_for_fd("SelectionWrite", self.GLib.Variant("(u)", (serial,)))
+                os.set_blocking(fd, True)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                done = True
+        except (OSError, self.GLib.Error) as exc:
+            log.debug("transfer of %s was not completed: %s", mime, exc)
+        try:
+            self._call("SelectionWriteDone", self.GLib.Variant("(ub)", (serial, done)))
+        except self.GLib.Error as exc:
+            log.debug("SelectionWriteDone failed: %s", exc.message)
+
+    def set_selection(self, mime: str, data: bytes, paste: bool) -> None:
+        if paste and mime == "text/uri-list":
+            data = prepare_dropped_files(
+                data, self.staging, Path.home() / "Downloads", self.host_staging
+            )
+        types = offered_types(mime)
+        self.offer = {name: data for name in types}
+        with self.lock:
+            self.last_synced = (mime.split(";")[0], data)
+        self._call("SetSelection", self.GLib.Variant(
+            "(a{sv})", ({"mime-types": self.GLib.Variant("as", types)},)
+        ))
+        if paste:
+            # Give the focused application time to see the new selection
+            self.GLib.timeout_add(250, self._press_ctrl_v)
+
+    def _key(self, keysym: int, pressed: bool) -> None:
+        self._call("NotifyKeyboardKeysym", self.GLib.Variant("(ub)", (keysym, pressed)))
+
+    def _press_ctrl_v(self) -> bool:
+        for keysym, pressed in ((KEY_CTRL, True), (KEY_V, True),
+                                (KEY_V, False), (KEY_CTRL, False)):
+            self._key(keysym, pressed)
+        return False
+
+    # --- control socket used by container-gnome-clip -------------------------
+    def _on_client(self, server: socket.socket, _condition) -> bool:
+        connection, _ = server.accept()
+        with connection:
+            connection.settimeout(TRANSFER_TIMEOUT)
+            try:
+                with connection.makefile("rb") as stream:
+                    request = json.loads(stream.readline(4096))
+                    size = int(request["size"])
+                    if not 0 <= size <= MAX_BYTES:
+                        raise ValueError("payload too large")
+                    data = stream.read(size)
+                if len(data) != size:
+                    raise ValueError("truncated payload")
+                self.set_selection(str(request["mime"]), data, bool(request.get("paste")))
+                connection.sendall(b"ok\n")
+            except Exception as exc:  # report any failure to the caller; keep serving
+                log.warning("clipboard request failed: %s", exc)
+                try:
+                    connection.sendall(f"error: {exc}\n".encode())
+                except OSError:
+                    pass
+        return True
+
+    def run(self) -> None:
+        alias_host_staging(self.staging, self.host_staging)
+        self.control_path.unlink(missing_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(self.control_path))
+        server.listen()
+        self.GLib.io_add_watch(server, self.GLib.IO_IN, self._on_client)
+
+        def warm_up() -> bool:
+            # The first keys of a new session are lost while Mutter creates the
+            # virtual keyboard, so spend a harmless Shift press on that now
+            self._key(KEY_SHIFT, True)
+            self._key(KEY_SHIFT, False)
+            self.ready = True
+            log.info("ready")
+            return False
+
+        self.GLib.timeout_add(1000, warm_up)
+        self.loop.run()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    Agent().run()
+    sys.exit(1)  # the loop only ends when Mutter drops us

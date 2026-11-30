@@ -1,0 +1,15 @@
+[Unit]
+Description=Headless GNOME Wayland session
+After=dbus.socket pipewire.socket
+
+[Service]
+Type=simple
+Environment=XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_DESKTOP=gnome DESKTOP_SESSION=gnome
+Environment=VNC_GEOMETRY=1280x800
+EnvironmentFile=-/etc/vncpxy-gnome.env
+ExecStartPre=/usr/bin/systemctl --user import-environment XDG_SESSION_TYPE XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION VNC_GEOMETRY
+ExecStart=/usr/bin/gnome-session --session=gnome
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Configure GNOME Remote Desktop for password-protected VNC before it starts.
+set -euo pipefail
+
+grdctl --headless vnc set-auth-method password
+# On stdin so the password never appears in the process list
+printf '%s\n' "$VNC_PASSWORD" | grdctl --headless vnc set-password >/dev/null
+grdctl --headless vnc disable-view-only
+grdctl --headless vnc enable
+grdctl --headless rdp disable

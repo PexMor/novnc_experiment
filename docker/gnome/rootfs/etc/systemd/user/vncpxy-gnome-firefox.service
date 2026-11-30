@@ -1,0 +1,14 @@
+[Unit]
+Description=Firefox (native Wayland) with the vncpxy test page
+After=gnome-session-initialized.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+Environment=MOZ_ENABLE_WAYLAND=1
+ExecStart=/usr/bin/firefox-esr file:///usr/share/vncpxy-gnome/firefox-testbed.html
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=gnome-session.target

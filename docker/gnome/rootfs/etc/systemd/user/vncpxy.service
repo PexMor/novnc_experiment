@@ -1,0 +1,16 @@
+[Unit]
+Description=vncpxy web workbench and RFB extension proxy
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/etc/vncpxy-gnome.env
+Environment=PYTHONPATH=/opt/vncpxy
+# Port 3000 is published on the host's 127.0.0.1 only, as in the Firefox instance
+ExecStart=/usr/bin/python3 -m vncpxy.cli --host 0.0.0.0 --port 3000 --no-auth \
+  --rfb-backend tcp --vnc-target 127.0.0.1:5900 --no-resize \
+  --staging-dir /srv/vnc-drop --plugin-sock /srv/vnc-drop/broker.sock
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=default.target

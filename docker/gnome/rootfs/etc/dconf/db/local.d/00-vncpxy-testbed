@@ -1,0 +1,23 @@
+# An unattended test desktop: never lock, blank or suspend
+[org/gnome/desktop/session]
+idle-delay=uint32 0
+
+[org/gnome/desktop/screensaver]
+lock-enabled=false
+idle-activation-enabled=false
+
+[org/gnome/desktop/lockdown]
+disable-lock-screen=true
+
+[org/gnome/settings-daemon/plugins/power]
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'
+idle-dim=false
+
+# Software rendering: skip animations and first-run dialogs
+[org/gnome/desktop/interface]
+enable-animations=false
+
+[org/gnome/shell]
+welcome-dialog-last-shown-version='999'
+favorite-apps=['firefox-esr.desktop', 'org.gnome.Nautilus.desktop', 'org.gnome.TextEditor.desktop', 'org.gnome.Console.desktop']

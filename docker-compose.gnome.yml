@@ -1,0 +1,38 @@
+# GNOME Shell Wayland testbed; start it with ./run_gnome.sh
+# The project name keeps `down` from touching the Firefox instance in this folder.
+name: vncpxy-gnome
+
+services:
+  gnome-vnc:
+    build:
+      context: ./docker/gnome
+      dockerfile: Dockerfile
+      additional_contexts:
+        testbed: ./docker/firefox
+    image: vncpxy-gnome:latest
+    container_name: vncpxy-gnome
+    shm_size: "1gb"
+    # systemd needs its own writable cgroup tree and a tmpfs /run. No added
+    # capabilities, devices or privileged mode.
+    cgroup: private
+    security_opt:
+      - writable-cgroups=true
+    tmpfs:
+      - /run
+      - /run/lock
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-Etc/UTC}
+      - VNC_GEOMETRY=${VNC_GEOMETRY:-1280x800}
+      - HOST_STAGING_DIR=${STAGING_DIR:-/run/user/1000/vnc-drop-gnome}
+      - VNC_PASSWORD=${VNC_PASSWORD:?set VNC_PASSWORD (1-8 characters) or use ./run_gnome.sh}
+    volumes:
+      - ./src:/opt/vncpxy:ro
+      # Not under /run: the guest's tmpfs would hide the mount
+      - ${STAGING_DIR:-/run/user/1000/vnc-drop-gnome}:/srv/vnc-drop
+      - ${DOWNLOADS_DIR:-~/Downloads}:/home/abc/Downloads
+    ports:
+      - "127.0.0.1:3010:3000"
+      - "127.0.0.1:5910:5900"
+    restart: unless-stopped

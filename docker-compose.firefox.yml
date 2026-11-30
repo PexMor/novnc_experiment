@@ -1,0 +1,23 @@
+services:
+  firefox-vnc:
+    build:
+      context: ./docker/firefox
+      dockerfile: Dockerfile
+    image: vncpxy-firefox:latest
+    container_name: vncpxy-firefox
+    shm_size: "1gb"
+    environment:
+      - PUID=${PUID:-1000}
+      - PGID=${PGID:-1000}
+      - TZ=${TZ:-Etc/UTC}
+      - VNC_GEOMETRY=${VNC_GEOMETRY:-1024x768}
+      - STAGING_DIR=${STAGING_DIR:-/run/user/1000/vnc-drop}
+    volumes:
+      - ./src:/opt/vncpxy:ro
+      - ${STAGING_DIR:-/run/user/1000/vnc-drop}:${STAGING_DIR:-/run/user/1000/vnc-drop}
+      - ${DOWNLOADS_DIR:-~/Downloads}:/config/Downloads
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:8795:3000"
+      - "127.0.0.1:5900:5900"
+    restart: unless-stopped

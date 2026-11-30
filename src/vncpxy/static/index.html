@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>vncpxy — Remote Session</title>
+  <link rel="stylesheet" href="./static/styles.css?v=full5">
+  <style>
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      overflow: hidden !important;
+      background: #000 !important;
+    }
+    #noVNC_container {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: none !important;
+      border-radius: 0 !important;
+      z-index: 1;
+    }
+    #noVNC_canvas {
+      display: block !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      max-width: none !important;
+      object-fit: fill !important;
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-Viewport Remote VNC Display Surface (100% of browser window) -->
+  <div id="noVNC_container" class="novnc-viewport" tabindex="0">
+    <canvas id="noVNC_canvas" width="1280" height="800"></canvas>
+
+    <!-- Drag-and-Drop Fullscreen Hover Overlay (only shown while dragging files) -->
+    <div id="drop-overlay" class="drop-overlay hidden">
+      <div class="drop-overlay-box">
+        <div class="drop-icon">⬇</div>
+        <div class="drop-title">Drop files to transfer &amp; auto-paste into remote app</div>
+        <div class="drop-sub">Streams 64 KiB chunks over RFB <code>0xFE</code> (Channel <code>0x0002</code>) → Wayland <code>text/uri-list</code> + <code>Ctrl+V</code></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top-Center Error Banner (hidden unless an error occurs) -->
+  <div id="error-banner" class="error-banner hidden" role="alert">
+    <span id="error-banner-text"></span>
+    <button id="error-banner-close" class="btn-icon" type="button" aria-label="Close">×</button>
+  </div>
+
+  <!-- Invisible Top-Right Edge Hover Trigger for Floating Drawer -->
+  <div class="floating-handle-bar">
+    <span id="remote-copy-pill" class="status-pill status-sync hidden"></span>
+    <button id="btn-toggle-drawer" class="floating-pill-btn" type="button" title="Open VNC Session Tools &amp; Inspector">
+      <span id="conn-dot" class="conn-dot dot-connecting"></span>
+      <span>VNC Tools</span>
+      <span id="drawer-chevron">▾</span>
+    </button>
+  </div>
+
+  <!-- Collapsible Floating Folder Menu / Drawer Overlay (hidden by default) -->
+  <aside id="inspector-drawer" class="floating-drawer hidden" aria-label="VNC Extension Controls and Inspector">
+    <div class="drawer-header">
+      <div class="drawer-brand">
+        <span class="badge-proto">RFB 3.8 + 0xFE</span>
+        <strong>vncpxy Tools</strong>
+      </div>
+      <div class="drawer-header-actions">
+        <span id="conn-status" class="status-pill status-connecting">Connecting…</span>
+        <button id="btn-close-drawer" class="btn-icon" type="button" aria-label="Close drawer">×</button>
+      </div>
+    </div>
+
+    <div class="drawer-session-bar">
+      <span id="desktop-name" class="muted">1280×800</span>
+      <div class="btn-row">
+        <button id="btn-fit-window" class="btn btn-secondary btn-sm" type="button">Fit Window</button>
+        <button id="btn-reconnect" class="btn btn-secondary btn-sm" type="button">Reconnect</button>
+        <button id="btn-refresh-state" class="btn btn-secondary btn-sm" type="button">Refresh</button>
+      </div>
+    </div>
+
+    <!-- Folder 1: File Drop & Chunked Transfers (Channel 0x0002) -->
+    <details class="folder-section" open>
+      <summary class="folder-summary">
+        <span>📁 File Drop &amp; Transfers (<code>0x0002</code>)</span>
+        <span id="staged-count-badge" class="badge">0 files</span>
+      </summary>
+      <div class="folder-body">
+        <div class="btn-row">
+          <label class="btn btn-primary file-picker-label">
+            Upload File…
+            <input id="file-input" type="file" multiple hidden>
+          </label>
+          <button id="btn-sim-drop" class="btn btn-accent" type="button">
+            Simulate File Drop
+          </button>
+          <button id="btn-sim-cancel" class="btn btn-warning" type="button">
+            Simulate Cancel (OP_ABORT)
+          </button>
+          <button id="btn-sim-oversize" class="btn btn-danger" type="button">
+            Simulate Server Error
+          </button>
+        </div>
+        <div id="active-transfers-list" class="transfers-list"></div>
+        <div id="staged-files-list" class="inspector-box">
+          <div class="muted">No files staged yet.</div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Folder 2: Bidirectional Multi-MIME Clipboard (Channel 0x0001) -->
+    <details class="folder-section" open>
+      <summary class="folder-summary">
+        <span>📋 Clipboard Sync (<code>0x0001</code>)</span>
+        <span id="clip-mime-badge" class="badge">none</span>
+      </summary>
+      <div class="folder-body">
+        <div class="form-row">
+          <input id="clip-text-input" type="text" value="Hello Wayland Clipboard from noVNC!" aria-label="Clipboard text payload">
+          <button id="btn-send-text" class="btn btn-primary" type="button">Send text/plain</button>
+        </div>
+        <div class="btn-row">
+          <button id="btn-send-html" class="btn btn-secondary" type="button">Send text/html</button>
+          <button id="btn-send-png" class="btn btn-accent" type="button">Send image/png</button>
+          <button id="btn-server-push-clip" class="btn btn-secondary" type="button">Server → Client Push</button>
+          <button id="btn-send-ctrlv" class="btn btn-warning" type="button">Send Ctrl+V to Guest</button>
+        </div>
+        <div id="clipboard-inspector" class="inspector-box">
+          <div class="muted">No clipboard data synchronized yet.</div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Folder 3: Dynamic App Plugin Bus (Channels 0x0010-0xFFFF) -->
+    <details class="folder-section">
+      <summary class="folder-summary">
+        <span>🔌 Dynamic Plugin Bus (<code>VNCPluginManager</code>)</span>
+        <span class="badge">0x0020</span>
+      </summary>
+      <div class="folder-body">
+        <div class="form-row">
+          <input id="plugin-json-input" type="text" value='{"cmd":"ping","app":"novnc-workbench"}' aria-label="Plugin JSON payload">
+          <button id="btn-plugin-json" class="btn btn-primary" type="button">Send JSON (0x01)</button>
+          <button id="btn-plugin-bin" class="btn btn-secondary" type="button">Send Binary (0x02)</button>
+        </div>
+        <div id="plugin-inspector" class="inspector-box">
+          <div class="muted">Plugin 0x0020 (echo-telemetry) ready.</div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Folder 4: 0xFE Protocol Frame Log -->
+    <details class="folder-section">
+      <summary class="folder-summary">
+        <span>📡 0xFE Protocol Frame Log</span>
+        <button id="btn-clear-log" class="btn btn-secondary btn-sm" type="button">Clear</button>
+      </summary>
+      <div class="folder-body">
+        <div id="protocol-log" class="protocol-log"></div>
+      </div>
+    </details>
+  </aside>
+
+  <script src="./static/rfb_client.js?v=full5"></script>
+  <script src="./static/app.js?v=full5"></script>
+</body>
+</html>

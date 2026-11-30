@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""usage: container-gnome-clip <mime-type> [--paste]   (content on stdin)
+
+Hands clipboard content to vncpxy-clip-agent, which owns the GNOME selection.
+"""
+
+import json
+import os
+import socket
+import sys
+
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
+data = sys.stdin.buffer.read()
+request = {"mime": sys.argv[1], "paste": "--paste" in sys.argv[2:], "size": len(data)}
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    sock.settimeout(5)
+    sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "vncpxy-clip.sock"))
+    sock.sendall(json.dumps(request).encode() + b"\n" + data)
+    reply = sock.makefile("r").readline().strip()
+if reply != "ok":
+    sys.exit(reply or "no reply from vncpxy-clip-agent")

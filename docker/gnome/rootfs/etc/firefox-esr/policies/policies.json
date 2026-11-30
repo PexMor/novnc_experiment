@@ -1,0 +1,12 @@
+{
+  "policies": {
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DontCheckDefaultBrowser": true,
+    "OverrideFirstRunPage": "",
+    "OverridePostUpdatePage": "",
+    "PromptForDownloadLocation": false,
+    "DefaultDownloadDirectory": "${home}/Downloads",
+    "UserMessaging": { "SkipOnboarding": true }
+  }
+}

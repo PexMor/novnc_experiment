@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MIME="${1:-text/plain}"
+PASTE_FLAG="${2:-}"
+export XDG_RUNTIME_DIR="/config/.XDG"
+export WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}"
+
+run_as_abc() {
+  if [[ "$(id -u)" -eq 0 ]]; then
+    s6-setuidgid abc "$@"
+  else
+    "$@"
+  fi
+}
+
+TMPFILE="/config/.XDG/vncpxy-clip.bin"
+rm -f "$TMPFILE"
+cat > "$TMPFILE"
+chown abc:abc "$TMPFILE" 2>/dev/null || true
+# Record hash and timestamp so container-wl-watch does not echo client injections back
+python3 - "$TMPFILE" <<'PY'
+import hashlib, pathlib, time, sys
+p = pathlib.Path(sys.argv[1])
+raw = p.read_bytes()
+h1 = hashlib.sha256(raw).hexdigest()
+h2 = hashlib.sha256(raw.strip()).hexdigest()
+xdg = pathlib.Path("/config/.XDG")
+(xdg / "last-injected.sha256").write_text(f"{h1}\n{h2}\n", encoding="utf-8")
+(xdg / "last-injected.ts").write_text(str(time.time()), encoding="utf-8")
+PY
+chown abc:abc /config/.XDG/last-injected.sha256 /config/.XDG/last-injected.ts 2>/dev/null || true
+
+# Clear any previous wl-copy holder so the new selection takes over cleanly
+pkill -u abc -x wl-copy 2>/dev/null || true
+
+# Detach wl-copy with setsid so docker exec exits immediately once selection is offered
+run_as_abc setsid -f wl-copy --type "$MIME" < "$TMPFILE" >/dev/null 2>&1
+sleep 0.06
+
+if [[ "$PASTE_FLAG" == "--paste" ]]; then
+  # Trigger pass-through Ctrl+V directly inside the Wayland compositor
+  run_as_abc wtype -M ctrl v -m ctrl >/dev/null 2>&1 || true
+  if [[ "$MIME" == "text/uri-list" ]]; then
+    URI_TEXT="$(tr -d '\r\n' < "$TMPFILE")"
+    FILENAME="$(basename "$URI_TEXT")"
+    # Symlink into /config/Downloads so native file-open dialogs also see it immediately
+    STAGING_DIR="${STAGING_DIR:-/run/user/$(id -u abc)/vnc-drop}"
+    mkdir -p /config/Downloads
+    if [[ -f "$STAGING_DIR/$FILENAME" ]]; then
+      ln -sf "$STAGING_DIR/$FILENAME" "/config/Downloads/$FILENAME"
+      chown -h abc:abc "/config/Downloads/$FILENAME" 2>/dev/null || true
+    fi
+    run_as_abc notify-send -t 2500 "File Dropped & Pasted" "$FILENAME (Ctrl+V sent, also in ~/Downloads)" >/dev/null 2>&1 || true
+  fi
+fi

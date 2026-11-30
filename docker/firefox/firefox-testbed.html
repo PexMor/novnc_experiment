@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Firefox Inside Wayland VNC — Seamless DND &amp; Bidirectional Clipboard</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 16px 20px;
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 2px solid #38bdf8;
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      color: #38bdf8;
+    }
+    .badge {
+      background: #1e293b;
+      border: 1px solid #22c55e;
+      color: #4ade80;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #475569;
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .card h2 {
+      margin: 0 0 8px 0;
+      font-size: 14px;
+      color: #e2e8f0;
+    }
+    #paste-box {
+      min-height: 140px;
+      background: #020617;
+      border: 2px dashed #38bdf8;
+      border-radius: 6px;
+      padding: 12px;
+      outline: none;
+      color: #f8fafc;
+      overflow-y: auto;
+    }
+    #paste-box:focus {
+      border-color: #22c55e;
+      background: #091326;
+    }
+    #paste-meta, #copy-meta {
+      margin-top: 10px;
+      padding: 8px 10px;
+      background: #020617;
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 12px;
+      color: #4ade80;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+    .btn {
+      display: inline-block;
+      background: #0284c7;
+      color: #fff;
+      text-decoration: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      margin-right: 6px;
+      margin-top: 6px;
+    }
+    .btn-green {
+      background: #16a34a;
+    }
+    input[type="text"] {
+      width: 100%;
+      box-sizing: border-box;
+      background: #020617;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-family: monospace;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+    iframe {
+      width: 100%;
+      height: 155px;
+      border: 1px solid #334155;
+      border-radius: 6px;
+      background: #fff;
+      margin-top: 8px;
+    }
+    img.pasted-img {
+      max-width: 240px;
+      max-height: 110px;
+      border: 2px solid #38bdf8;
+      border-radius: 4px;
+      display: block;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>Firefox (Wayland + labwc + wayvnc) — Real Session Target</h1>
+    <span class="badge">Auto Ctrl+V Paste + Remote→Local Copy Active</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>1. Local → Remote Auto-Paste &amp; File Drop Zone</h2>
+      <div id="paste-box" contenteditable="true" spellcheck="false">
+        Drop any file onto the noVNC canvas or press <b>Ctrl+V</b> locally — it automatically streams to Wayland and triggers <b>Ctrl+V</b> right here!
+      </div>
+      <div id="paste-meta">Waiting for automatic paste / file drop…</div>
+    </div>
+
+    <div class="card">
+      <h2>2. Remote → Local Copy Passthrough (Firefox → Host Browser)</h2>
+      <input id="remote-copy-input" type="text" value="Copied inside remote Wayland Firefox → Local Clipboard!">
+      <div>
+        <button class="btn btn-green" id="btn-remote-copy" type="button">
+          Copy Text in Remote Firefox (Ctrl+C)
+        </button>
+      </div>
+      <div id="copy-meta">Select text &amp; press Ctrl+C (or click button above) to push to local clipboard.</div>
+
+      <h2 style="margin-top: 12px;">3. Staged Files (<code>~/Downloads</code> &amp; <code>/run/user/1000/vnc-drop/</code>)</h2>
+      <div>
+        <button class="btn" id="btn-reload-dir" type="button">Refresh Staged Files</button>
+        <a class="btn" href="file:///run/user/1000/vnc-drop/" target="_blank">Open Directory Tab</a>
+      </div>
+      <iframe id="dir-frame" src="file:///run/user/1000/vnc-drop/"></iframe>
+    </div>
+  </div>
+
+  <script>
+    const pasteBox = document.getElementById("paste-box");
+    const pasteMeta = document.getElementById("paste-meta");
+    const copyMeta = document.getElementById("copy-meta");
+    const dirFrame = document.getElementById("dir-frame");
+    const remoteCopyInput = document.getElementById("remote-copy-input");
+
+    window.addEventListener("load", () => {
+      pasteBox.focus();
+    });
+
+    document.getElementById("btn-reload-dir").addEventListener("click", () => {
+      dirFrame.src = "file:///run/user/1000/vnc-drop/?" + Date.now();
+    });
+
+    document.getElementById("btn-remote-copy").addEventListener("click", () => {
+      const val = remoteCopyInput.value;
+      remoteCopyInput.focus();
+      remoteCopyInput.select();
+      const ok = document.execCommand("copy");
+      if (!ok && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val);
+      }
+      copyMeta.textContent = `COPIED TO WAYLAND @ ${new Date().toLocaleTimeString()}\nPayload: ${val}`;
+      setTimeout(() => pasteBox.focus(), 100);
+    });
+
+    document.addEventListener("copy", () => {
+      const sel = window.getSelection()?.toString() || remoteCopyInput.value;
+      copyMeta.textContent = `REMOTE COPY EVENT @ ${new Date().toLocaleTimeString()}\nSelection: ${sel}`;
+    });
+
+    document.addEventListener("paste", async (e) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      e.preventDefault();
+
+      const types = Array.from(cd.types || []);
+      const summary = [
+        `AUTO-PASTE RECEIVED @ ${new Date().toLocaleTimeString()}`,
+        `MIME types: ${types.join(", ")}`,
+      ];
+      pasteBox.innerHTML = "";
+
+      let handledRich = false;
+
+      if (cd.files && cd.files.length > 0) {
+        for (const f of cd.files) {
+          summary.push(`File object: ${f.name} (${f.size} bytes, type=${f.type || "file"})`);
+          if (f.type && f.type.startsWith("image/")) {
+            handledRich = true;
+            const img = document.createElement("img");
+            img.className = "pasted-img";
+            img.src = URL.createObjectURL(f);
+            pasteBox.appendChild(img);
+          } else {
+            handledRich = true;
+            const info = document.createElement("div");
+            info.style.color = "#4ade80";
+            info.style.fontWeight = "700";
+            info.textContent = `Dropped & Auto-Pasted File: ${f.name} (${f.size} bytes)`;
+            pasteBox.appendChild(info);
+            try {
+              const snippet = (await f.text()).slice(0, 180);
+              const pre = document.createElement("pre");
+              pre.style.color = "#cbd5e1";
+              pre.style.fontSize = "11px";
+              pre.textContent = snippet;
+              pasteBox.appendChild(pre);
+            } catch (_e) {}
+            dirFrame.src = "file:///run/user/1000/vnc-drop/?" + Date.now();
+          }
+        }
+      }
+
+      if (!handledRich && cd.items) {
+        for (const item of cd.items) {
+          if (item.type.startsWith("image/")) {
+            const blob = item.getAsFile();
+            if (blob) {
+              handledRich = true;
+              summary.push(`Image payload: ${item.type} (${blob.size} bytes)`);
+              const img = document.createElement("img");
+              img.className = "pasted-img";
+              img.src = URL.createObjectURL(blob);
+              pasteBox.appendChild(img);
+            }
+          }
+        }
+      }
+
+      const uriList = cd.getData("text/uri-list");
+      const htmlData = cd.getData("text/html");
+      const plainData = cd.getData("text/plain");
+
+      if (uriList) {
+        summary.push(`text/uri-list: ${uriList.trim()}`);
+        dirFrame.src = "file:///run/user/1000/vnc-drop/?" + Date.now();
+      }
+      if (htmlData && !handledRich) {
+        summary.push(`text/html (${htmlData.length} chars)`);
+        const div = document.createElement("div");
+        div.innerHTML = htmlData;
+        pasteBox.appendChild(div);
+      } else if (plainData && !handledRich) {
+        summary.push(`text/plain: ${plainData}`);
+        const pre = document.createElement("pre");
+        pre.style.margin = "0";
+        pre.style.color = "#38bdf8";
+        pre.textContent = plainData;
+        pasteBox.appendChild(pre);
+      }
+
+      pasteMeta.textContent = summary.join("\n");
+    });
+  </script>
+</body>
+</html>
