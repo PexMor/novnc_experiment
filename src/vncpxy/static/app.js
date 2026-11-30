@@ -2,7 +2,7 @@
  * vncpxy Workbench Frontend:
  * - HTML5 Drag-and-Drop capture + hover overlay + 64 KiB chunked streaming (Channel 0x0002)
  * - Real-time OP_ACK (0x05) progress bars & bidirectional OP_ABORT (0x04) cancellation
- * - Multi-MIME Clipboard Sync (Channel 0x0001: text/plain, text/html, image/png, text/uri-list)
+ * - Multi-MIME Clipboard Sync (Channel 0x0001: text/plain, text/html, images, text/uri-list)
  * - VNCPluginManager with Channel 0x0020 Echo/Telemetry companion plugin
  */
 (function () {

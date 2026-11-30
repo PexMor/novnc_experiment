@@ -21,11 +21,30 @@ chown abc:abc "$TMPFILE" 2>/dev/null || true
 
 CLIPBOARD_MIME="$MIME"
 if [[ "$MIME" == image/* ]]; then
-  B64_FILE="$TMPFILE.base64"
-  base64 -w0 "$TMPFILE" > "$B64_FILE"
-  printf '<img src="data:%s;base64,%s">' "$MIME" "$(cat "$B64_FILE")" > "$TMPFILE"
-  rm -f "$B64_FILE"
-  CLIPBOARD_MIME="text/html"
+  case "$MIME" in
+    image/png) IMAGE_SUFFIX="png" ;;
+    image/jpeg|image/jpg) IMAGE_SUFFIX="jpg" ;;
+    image/webp) IMAGE_SUFFIX="webp" ;;
+    image/gif) IMAGE_SUFFIX="gif" ;;
+    image/bmp|image/x-ms-bmp) IMAGE_SUFFIX="bmp" ;;
+    image/tiff) IMAGE_SUFFIX="tif" ;;
+    image/svg+xml) IMAGE_SUFFIX="svg" ;;
+    image/avif) IMAGE_SUFFIX="avif" ;;
+    image/heic) IMAGE_SUFFIX="heic" ;;
+    image/heif) IMAGE_SUFFIX="heif" ;;
+    image/x-icon|image/vnd.microsoft.icon) IMAGE_SUFFIX="ico" ;;
+    *)
+      echo "Unsupported image MIME type: $MIME" >&2
+      exit 65
+      ;;
+  esac
+  STAGING_DIR="${STAGING_DIR:-/run/user/$(id -u abc)/vnc-drop}"
+  mkdir -p "$STAGING_DIR"
+  IMAGE_FILE="$STAGING_DIR/vncpxy-clipboard-$(date +%s%N).$IMAGE_SUFFIX"
+  cp "$TMPFILE" "$IMAGE_FILE"
+  chown abc:abc "$IMAGE_FILE" 2>/dev/null || true
+  printf 'file://%s\r\n' "$IMAGE_FILE" > "$TMPFILE"
+  CLIPBOARD_MIME="text/uri-list"
 fi
 
 # Record hash and timestamp so container-wl-watch does not echo client injections back
@@ -58,7 +77,7 @@ if [[ "$PASTE_FLAG" == "--paste" ]]; then
   done
   # Trigger pass-through Ctrl+V directly inside the Wayland compositor
   run_as_abc wtype -M ctrl v -m ctrl >/dev/null 2>&1 || true
-  if [[ "$MIME" == "text/uri-list" ]]; then
+  if [[ "$CLIPBOARD_MIME" == "text/uri-list" ]]; then
     URI_TEXT="$(tr -d '\r\n' < "$TMPFILE")"
     FILENAME="$(basename "$URI_TEXT")"
     # Symlink into /config/Downloads so native file-open dialogs also see it immediately

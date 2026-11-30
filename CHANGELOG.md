@@ -6,8 +6,10 @@
   browser-based sessions show only the local pointer.
 - Wait for a Wayland clipboard MIME type to become available before triggering
   Ctrl+V, preventing large image paste from racing the `wl-copy` holder. Image
-  payloads are offered to Firefox as HTML with an embedded data URI, because
-  Firefox does not consume the image-only Wayland selection in this setup.
+  payloads are staged as files and offered as `text/uri-list`, matching the file
+  paste format consumed by Discord, WhatsApp, and Messenger web composers.
+  Supported types include PNG, JPEG, WebP, GIF, BMP, TIFF, SVG, AVIF, HEIC/HEIF,
+  and ICO.
 - Persist and restore Firefox tabs across Portainer image redeployments by using
   an explicit profile with session-restore preferences and a graceful stop period.
 - Added mouse wheel and trackpad scrolling to the workbench, sent as standard RFB scroll buttons 4-7 (discrete steps, no smooth scrolling). Browser swipe-back and zoom are suppressed over the remote display, and the built-in test backend shows received scroll counts.
