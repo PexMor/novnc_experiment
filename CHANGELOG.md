@@ -6,6 +6,8 @@
   browser-based sessions show only the local pointer.
 - Wait for a Wayland clipboard MIME type to become available before triggering
   Ctrl+V, preventing large image paste from racing the `wl-copy` holder.
+- Persist and restore Firefox tabs across Portainer image redeployments by using
+  an explicit profile with session-restore preferences and a graceful stop period.
 - Added mouse wheel and trackpad scrolling to the workbench, sent as standard RFB scroll buttons 4-7 (discrete steps, no smooth scrolling). Browser swipe-back and zoom are suppressed over the remote display, and the built-in test backend shows received scroll counts.
 - Added a GNOME Shell Wayland testbed (`run_gnome.sh`, `docker-compose.gnome.yml`, `docker/gnome/`) with Firefox ESR on `http://127.0.0.1:3010/` and password-protected VNC on `127.0.0.1:5910`. It runs GNOME 48 under systemd without privileged mode, using a rebuilt `gnome-remote-desktop` with its VNC backend enabled.
 - Added `app-gnome.toml` for optional LAN-only `cadpxy` publishing of the GNOME testbed.

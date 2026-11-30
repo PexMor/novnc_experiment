@@ -55,6 +55,20 @@ done
 
 wlr-randr --output HEADLESS-1 --custom-mode "${VNC_GEOMETRY:-1280x800}" || true
 
+profile_dir="$(find "$HOME/.mozilla/firefox" -mindepth 1 -maxdepth 1 -type d -name '*.default*' -print -quit 2>/dev/null || true)"
+if [[ -z "$profile_dir" ]]; then
+  mkdir -p "$HOME/.mozilla/firefox"
+  profile_dir="$HOME/.mozilla/firefox/vncpxy"
+  /usr/bin/firefox -CreateProfile "vncpxy $profile_dir" >/dev/null 2>&1 || true
+fi
+if [[ -d "$profile_dir" ]]; then
+  cat > "$profile_dir/user.js" <<'PREFS'
+user_pref("browser.startup.page", 3);
+user_pref("browser.sessionstore.resume_from_crash", true);
+user_pref("browser.sessionstore.max_resumed_crashes", 1);
+PREFS
+fi
+
 # Start notification daemon and remote->local Wayland clipboard watcher
 dunst >/tmp/dunst.log 2>&1 &
 /usr/local/bin/container-wl-watch >/tmp/wl-watch.log 2>&1 &
@@ -87,7 +101,7 @@ fi
 echo "[firefox-vnc] wayvnc (5900) + vncpxy web UI (3000) + container-wl-watch listening"
 
 while true; do
-  /usr/bin/firefox --no-remote file:///defaults/firefox-testbed.html >/tmp/firefox.log 2>&1 || true
+  /usr/bin/firefox --profile "$profile_dir" --no-remote file:///defaults/firefox-testbed.html >/tmp/firefox.log 2>&1 || true
   sleep 1
 done
 EOF
