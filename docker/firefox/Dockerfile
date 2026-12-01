@@ -12,10 +12,11 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-COPY firefox-testbed.html /defaults/firefox-testbed.html
-COPY container-wl-copy /usr/local/bin/container-wl-copy
-COPY container-wl-watch /usr/local/bin/container-wl-watch
-COPY entrypoint-vnc.sh /usr/local/bin/entrypoint-vnc.sh
+COPY docker/firefox/firefox-testbed.html /defaults/firefox-testbed.html
+COPY docker/firefox/container-wl-copy /usr/local/bin/container-wl-copy
+COPY docker/firefox/container-wl-watch /usr/local/bin/container-wl-watch
+COPY docker/firefox/entrypoint-vnc.sh /usr/local/bin/entrypoint-vnc.sh
+COPY src /opt/vncpxy
 
 RUN chmod 755 \
       /usr/local/bin/container-wl-copy \

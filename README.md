@@ -52,6 +52,39 @@ All custom frames use a unified 12-byte big-endian header (`!BHBII`):
 #   http://127.0.0.1:3000/
 ```
 
+### Synology NAS / Portainer
+
+The GitHub Actions workflow publishes the Firefox image from the
+`racinmat/novnc_experiment` fork to
+`ghcr.io/racinmat/novnc_experiment-firefox:latest`. The source and application are
+baked into the image; Portainer only pulls and runs it.
+
+1. Ensure the package is public, or configure Portainer with registry
+   credentials that can read GHCR.
+2. Create `/volume1/docker/vnc-proxy/{config,staging,downloads}` on the NAS and
+   give the configured `PUID` / `PGID` ownership.
+3. Deploy the `vnc-proxy.compose.yaml` stack from the `home-setup` repository.
+4. In the Cloudflare Tunnel, add a public hostname whose origin URL is
+   `http://127.0.0.1:3001`.
+5. Protect that hostname with a Cloudflare Access application. The workbench
+   intentionally has no authentication and gives a viewer control of Firefox
+   and the mounted Downloads directory.
+
+Both published ports bind to the NAS loopback interface. Host-networked
+`cloudflared` can reach port 3001, while clients on the LAN cannot reach it
+directly. Port 5900 remains available to host-network tooling only.
+
+Useful checks on the NAS:
+
+```bash
+docker ps --filter name=vnc-proxy-firefox
+docker logs --tail=100 vnc-proxy-firefox
+curl --fail http://127.0.0.1:3001/
+```
+
+If GHCR reports `denied` or `manifest unknown`, verify the package visibility
+and make sure the image publishing workflow has completed successfully.
+
 ## Quick Start with a Full GNOME Shell Wayland Desktop
 
 A second testbed with a real GNOME 48 desktop (headless GNOME Shell on Wayland, Files, Text Editor, Console, Firefox ESR). LinuxServer has no GNOME image, so this one is built here from Debian trixie. It can run next to the Firefox instance.

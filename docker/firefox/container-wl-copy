@@ -18,6 +18,35 @@ TMPFILE="/config/.XDG/vncpxy-clip.bin"
 rm -f "$TMPFILE"
 cat > "$TMPFILE"
 chown abc:abc "$TMPFILE" 2>/dev/null || true
+
+CLIPBOARD_MIME="$MIME"
+if [[ "$MIME" == image/* ]]; then
+  case "$MIME" in
+    image/png) IMAGE_SUFFIX="png" ;;
+    image/jpeg|image/jpg) IMAGE_SUFFIX="jpg" ;;
+    image/webp) IMAGE_SUFFIX="webp" ;;
+    image/gif) IMAGE_SUFFIX="gif" ;;
+    image/bmp|image/x-ms-bmp) IMAGE_SUFFIX="bmp" ;;
+    image/tiff) IMAGE_SUFFIX="tif" ;;
+    image/svg+xml) IMAGE_SUFFIX="svg" ;;
+    image/avif) IMAGE_SUFFIX="avif" ;;
+    image/heic) IMAGE_SUFFIX="heic" ;;
+    image/heif) IMAGE_SUFFIX="heif" ;;
+    image/x-icon|image/vnd.microsoft.icon) IMAGE_SUFFIX="ico" ;;
+    *)
+      echo "Unsupported image MIME type: $MIME" >&2
+      exit 65
+      ;;
+  esac
+  STAGING_DIR="${STAGING_DIR:-/run/user/$(id -u abc)/vnc-drop}"
+  mkdir -p "$STAGING_DIR"
+  IMAGE_FILE="$STAGING_DIR/vncpxy-clipboard-$(date +%s%N).$IMAGE_SUFFIX"
+  cp "$TMPFILE" "$IMAGE_FILE"
+  chown abc:abc "$IMAGE_FILE" 2>/dev/null || true
+  printf 'file://%s\r\n' "$IMAGE_FILE" > "$TMPFILE"
+  CLIPBOARD_MIME="text/uri-list"
+fi
+
 # Record hash and timestamp so container-wl-watch does not echo client injections back
 python3 - "$TMPFILE" <<'PY'
 import hashlib, pathlib, time, sys
@@ -35,13 +64,20 @@ chown abc:abc /config/.XDG/last-injected.sha256 /config/.XDG/last-injected.ts 2>
 pkill -u abc -x wl-copy 2>/dev/null || true
 
 # Detach wl-copy with setsid so docker exec exits immediately once selection is offered
-run_as_abc setsid -f wl-copy --type "$MIME" < "$TMPFILE" >/dev/null 2>&1
-sleep 0.06
+run_as_abc setsid -f wl-copy --type "$CLIPBOARD_MIME" < "$TMPFILE" >/dev/null 2>&1
 
 if [[ "$PASTE_FLAG" == "--paste" ]]; then
+  # Large binary selections can take longer to become available than text.
+  # Wait for this MIME type to be advertised before sending Ctrl+V.
+  for _ in $(seq 1 20); do
+    if run_as_abc wl-paste --list-types 2>/dev/null | grep -Fxq "$CLIPBOARD_MIME"; then
+      break
+    fi
+    sleep 0.05
+  done
   # Trigger pass-through Ctrl+V directly inside the Wayland compositor
   run_as_abc wtype -M ctrl v -m ctrl >/dev/null 2>&1 || true
-  if [[ "$MIME" == "text/uri-list" ]]; then
+  if [[ "$CLIPBOARD_MIME" == "text/uri-list" ]]; then
     URI_TEXT="$(tr -d '\r\n' < "$TMPFILE")"
     FILENAME="$(basename "$URI_TEXT")"
     # Symlink into /config/Downloads so native file-open dialogs also see it immediately
